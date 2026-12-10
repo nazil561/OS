@@ -1,5 +1,5 @@
 # Participants
 
-| Name | GitHub | Country | Role |
-|------|--------|---------|------|
-| Yaka | @yaka0007 | Venezuela | Memory & timeline |
+| Name | GitHub | Nationality | Based in | Timezone | Role |
+|------|--------|-------------|----------|----------|------|
+| Yaka | @yaka0007 | French | Venezuela | UTC-4 | Memory & timeline |
