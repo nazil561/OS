@@ -51,6 +51,7 @@ Caregiver web page (React/Next.js) ── reads the timeline and the charts
 - **Server**: one Node.js process, hosted on Railway or Render (check the free tier on the day).
 - **Database**: Supabase (free).
 - **LLM**: a vision model for the extraction, Featherless for the chat (sponsor prize 👀).
+- **LLM gateway: Prune** (official AI partner, "Best Prune Track" 🏆). Every LLM call goes through `https://api.withprune.com/v1` with a Prune API key, our provider keys stay in Prune. One real request unlocks 30 days of Prune Pro for the team. Setup: https://www.withprune.com/hackodisha
 - **Memory for the chat**: the user's history goes into the prompt. No vector DB needed for a demo with 5–10 reports.
 
 ---
@@ -125,3 +126,4 @@ Caregiver web page (React/Next.js) ── reads the timeline and the charts
 - [ ] Vote on the angle (elderly parents + Telegram bot)
 - [ ] Owners for A, D and E
 - [ ] Accounts ready: Supabase, Railway/Render, Vercel, an LLM API key
+- [ ] Prune: sign up with **the email used for the Devfolio submission** (decide who submits), add the provider key, create the Prune API key
