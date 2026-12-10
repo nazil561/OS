@@ -1,6 +1,6 @@
 # Participants
 
-| Name | GitHub | Nationality | Based in | Timezone | Role | Stack & tools |
-|------|--------|-------------|----------|----------|------|---------------|
-| Yaka | @yaka0007 | French | Venezuela | UTC-4 | Memory & timeline | TypeScript, React, Node.js, Electron, LLM/RAG · Claude Code |
-| Jayesh | @jayu2301 | Indian | Delhi | IST (UTC+5:30) | AI Backend | ? |
+| Name | Discord | GitHub | Nationality | Based in | Timezone | Role | Stack & tools | Links |
+|------|---------|--------|-------------|----------|----------|------|---------------|-------|
+| Tony | Mnemosyne OS | @yaka0007 | French | Venezuela | UTC-4 | Memory & timeline | TypeScript, React, Node.js, Electron, LLM/RAG · Claude Code | [LinkedIn](https://www.linkedin.com/in/tony-t-19544650/) · [mnemosyne-os.io](https://mnemosyne-os.io) |
+| Jayesh | JAYU | @jayu2301 | Indian | Delhi | IST (UTC+5:30) | AI Backend | ? | ? |
