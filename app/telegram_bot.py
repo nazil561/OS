@@ -20,23 +20,24 @@ BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 BACKEND_URL = os.getenv(
     "BACKEND_URL",
     "http://127.0.0.1:8000"
-)
+).rstrip("/")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
-    await update.message.reply_text(
-        "Welcome to HealthMemory!\n\n"
-        "You can:\n"
-        "1. Send prescription or lab report photos.\n"
-        "2. Receive medicine reminders.\n"
-        "3. Ask general health questions.\n"
-        "4. Ask questions about uploaded health records.\n\n"
-        "Commands:\n"
-        "/reminders - View reminders\n"
-        "/cancelreminders - Cancel all reminders\n\n"
-        "Send your health question whenever you want."
-    )
+    if update.message:
+        await update.message.reply_text(
+            "Welcome to HealthMemory!\n\n"
+            "You can:\n"
+            "1. Send prescription or lab report photos.\n"
+            "2. Receive medicine reminders.\n"
+            "3. Ask general health questions.\n"
+            "4. Ask questions about uploaded health records.\n\n"
+            "Commands:\n"
+            "/reminders - View reminders\n"
+            "/cancelreminders - Cancel all reminders\n\n"
+            "Send your health question whenever you want."
+        )
 
 
 def format_extraction_result(data):
@@ -79,6 +80,7 @@ def format_extraction_result(data):
 
     if instructions:
         lines.append("\nOTHER INSTRUCTIONS")
+
         for instruction in instructions:
             lines.append(f"- {instruction}")
 
@@ -96,6 +98,9 @@ def format_extraction_result(data):
 
 
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    if not update.message:
+        return
 
     await update.message.reply_text(
         "Processing your document. Please wait..."
@@ -119,6 +124,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                 }
             )
+
             response.raise_for_status()
 
         result = response.json()
@@ -146,6 +152,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "medications": medications
                     }
                 )
+
                 reminder_response.raise_for_status()
 
                 reminder_result = reminder_response.json()
@@ -163,7 +170,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     except Exception as e:
 
-        print("Telegram photo error:", str(e))
+        print("Telegram photo error:", repr(e))
 
         await update.message.reply_text(
             "Could not process the document. "
@@ -173,8 +180,15 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
+    if not update.message or not update.message.text:
+        return
+
     question = update.message.text
-    health_history = context.user_data.get("health_history", "")
+
+    health_history = context.user_data.get(
+        "health_history",
+        ""
+    )
 
     try:
 
@@ -187,6 +201,7 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "health_history": health_history
                 }
             )
+
             response.raise_for_status()
 
         result = response.json()
@@ -200,7 +215,7 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     except Exception as e:
 
-        print("Chat error:", str(e))
+        print("Chat error:", repr(e))
 
         await update.message.reply_text(
             "Health assistant is temporarily unavailable."
@@ -208,6 +223,9 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    if not update.message:
+        return
 
     try:
 
@@ -218,6 +236,7 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response = await client.get(
                 f"{BACKEND_URL}/reminders/{chat_id}"
             )
+
             response.raise_for_status()
 
         reminders = response.json().get("reminders", [])
@@ -242,7 +261,7 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     except Exception as e:
 
-        print("Reminder list error:", str(e))
+        print("Reminder list error:", repr(e))
 
         await update.message.reply_text(
             "Could not retrieve reminders."
@@ -254,6 +273,9 @@ async def cancel_all_reminders(
     context: ContextTypes.DEFAULT_TYPE
 ):
 
+    if not update.message:
+        return
+
     try:
 
         chat_id = str(update.effective_chat.id)
@@ -263,6 +285,7 @@ async def cancel_all_reminders(
             response = await client.delete(
                 f"{BACKEND_URL}/reminders/{chat_id}"
             )
+
             response.raise_for_status()
 
         deleted = response.json().get("deleted", 0)
@@ -273,11 +296,19 @@ async def cancel_all_reminders(
 
     except Exception as e:
 
-        print("Reminder cancellation error:", str(e))
+        print("Reminder cancellation error:", repr(e))
 
         await update.message.reply_text(
             "Could not cancel reminders."
         )
+
+
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE
+):
+
+    print("TELEGRAM HANDLER ERROR:", repr(context.error))
 
 
 def build_application():
@@ -288,18 +319,26 @@ def build_application():
     application = Application.builder().token(BOT_TOKEN).build()
 
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("reminders", show_reminders))
+
+    application.add_handler(
+        CommandHandler("reminders", show_reminders)
+    )
+
     application.add_handler(
         CommandHandler("cancelreminders", cancel_all_reminders)
     )
+
     application.add_handler(
         MessageHandler(filters.PHOTO, handle_photo)
     )
+
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
             handle_question
         )
     )
+
+    application.add_error_handler(error_handler)
 
     return application

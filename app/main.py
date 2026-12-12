@@ -13,11 +13,11 @@ from fastapi import (
     HTTPException,
     Request
 )
+
 from pydantic import BaseModel
-
 from telegram import Update
-from app.telegram_bot import build_application
 
+from app.telegram_bot import build_application
 from app.extraction import extract_health_document
 from app.chat import chat_with_history
 from app.schemas import Medication
@@ -30,23 +30,19 @@ from app.reminders import (
 )
 
 
-# Environment variables
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET")
 WEBHOOK_URL = os.getenv("WEBHOOK_URL")
 
 telegram_app = None
 
 
-# Application lifecycle
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
     global telegram_app
 
-    # Start medicine reminder scheduler
     start_scheduler()
 
-    # Start Telegram webhook application
     if not WEBHOOK_SECRET or not WEBHOOK_URL:
         raise RuntimeError(
             "WEBHOOK_SECRET or WEBHOOK_URL is missing"
@@ -55,7 +51,6 @@ async def lifespan(app: FastAPI):
     telegram_app = build_application()
 
     await telegram_app.initialize()
-
     await telegram_app.start()
 
     await telegram_app.bot.set_webhook(
@@ -67,33 +62,34 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown Telegram application
     if telegram_app:
-        await telegram_app.bot.delete_webhook()
+
         await telegram_app.stop()
         await telegram_app.shutdown()
+
+        print("HealthMemory Telegram application stopped.")
 
 
 app = FastAPI(
     title="HealthMemory AI Backend",
     description="AI Health Companion",
-    version="3.0.0",
+    version="3.1.0",
     lifespan=lifespan
 )
 
 
-# Request models
 class ChatRequest(BaseModel):
+
     question: str
     health_history: Optional[str] = ""
 
 
 class ReminderRequest(BaseModel):
+
     chat_id: str
     medications: list[Medication]
 
 
-# Telegram webhook endpoint
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request):
 
@@ -103,18 +99,21 @@ async def telegram_webhook(request: Request):
         ),
         WEBHOOK_SECRET
     ):
+
         raise HTTPException(
             status_code=403,
             detail="Invalid webhook secret"
         )
 
     if telegram_app is None:
+
         raise HTTPException(
             status_code=503,
             detail="Telegram bot is not ready"
         )
 
     try:
+
         update_data = await request.json()
 
         update = Update.de_json(
@@ -122,21 +121,30 @@ async def telegram_webhook(request: Request):
             telegram_app.bot
         )
 
-        await telegram_app.update_queue.put(update)
+        print(
+            "Telegram update received:",
+            update.update_id
+        )
+
+        await telegram_app.process_update(update)
+
+        print(
+            "Telegram update processed:",
+            update.update_id
+        )
 
         return {"ok": True}
 
     except Exception as e:
 
-        print("Telegram webhook error:", str(e))
+        print("Telegram webhook error:", repr(e))
 
         raise HTTPException(
-            status_code=400,
+            status_code=500,
             detail="Could not process Telegram update"
         )
 
 
-# Chat endpoint
 @app.post("/chat")
 async def chat_endpoint(request: ChatRequest):
 
@@ -151,7 +159,6 @@ async def chat_endpoint(request: ChatRequest):
     }
 
 
-# Register medicine reminders
 @app.post("/reminders/register")
 async def create_reminders(request: ReminderRequest):
 
@@ -166,7 +173,6 @@ async def create_reminders(request: ReminderRequest):
     return result
 
 
-# List reminders
 @app.get("/reminders/{chat_id}")
 async def get_reminders(chat_id: str):
 
@@ -175,7 +181,6 @@ async def get_reminders(chat_id: str):
     }
 
 
-# Cancel reminders
 @app.delete("/reminders/{chat_id}")
 async def remove_reminders(chat_id: str):
 
@@ -187,7 +192,6 @@ async def remove_reminders(chat_id: str):
     }
 
 
-# Home endpoint
 @app.get("/")
 def home():
 
@@ -197,7 +201,6 @@ def home():
     }
 
 
-# Health check
 @app.get("/health")
 def health():
 
@@ -207,7 +210,6 @@ def health():
     }
 
 
-# Extract prescription or lab report
 @app.post("/extract")
 async def extract_document(file: UploadFile = File(...)):
 
@@ -263,7 +265,7 @@ async def extract_document(file: UploadFile = File(...)):
 
     except Exception as e:
 
-        print("Extraction error:", str(e))
+        print("Extraction error:", repr(e))
 
         raise HTTPException(
             status_code=500,
