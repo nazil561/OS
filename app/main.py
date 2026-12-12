@@ -115,11 +115,13 @@ async def telegram_webhook(request: Request):
     try:
 
         update_data = await request.json()
+        print("WEBHOOK FUNCTION REACHED")
 
         update = Update.de_json(
             update_data,
             telegram_app.bot
         )
+        print("UPDATE PARSED SUCCESSFULLY")
 
         print(
             "Telegram update received:",
