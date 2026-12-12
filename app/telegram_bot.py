@@ -13,152 +13,106 @@ from telegram.ext import (
     filters
 )
 
-# Load environment variables
 load_dotenv()
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 
+BACKEND_URL = os.getenv(
+    "BACKEND_URL",
+    "http://127.0.0.1:8000"
+)
+
 if not BOT_TOKEN:
-    raise ValueError("TELEGRAM_BOT_TOKEN not found in .env file")
-
-# FastAPI backend URL
-BACKEND_URL = "http://127.0.0.1:8000"
+    raise ValueError("TELEGRAM_BOT_TOKEN not found in .env")
 
 
-# Format extracted information into readable text
-def format_extraction_result(data: dict) -> str:
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
-    lines = []
+    await update.message.reply_text(
+        "Welcome to HealthMemory!\n\n"
+        "You can:\n"
+        "1. Send prescription or lab report photos.\n"
+        "2. Receive medicine reminders.\n"
+        "3. Ask general health questions without a prescription.\n"
+        "4. Ask questions about your uploaded health records.\n\n"
+        "Commands:\n"
+        "/reminders - View reminders\n"
+        "/cancelreminders - Cancel all reminders\n\n"
+        "Send your health question whenever you want."
+    )
 
-    document_type = data.get("document_type", "unknown")
 
-    lines.append("HEALTHMEMORY - DOCUMENT SUMMARY")
-    lines.append("=" * 32)
+def format_extraction_result(data):
 
-    if document_type == "prescription":
-        lines.append("Document Type: Prescription")
-    elif document_type == "lab_report":
-        lines.append("Document Type: Lab Report")
-    else:
-        lines.append("Document Type: Unknown")
+    lines = [
+        "HEALTHMEMORY - DOCUMENT SUMMARY",
+        "=" * 32,
+        f"Document Type: {data.get('document_type', 'unknown')}"
+    ]
 
-    # Medicines
-    medications = data.get("medications", [])
+    for index, med in enumerate(data.get("medications", []), 1):
 
-    if medications:
-        lines.append("\nMEDICINES")
-        lines.append("-" * 25)
+        lines.append(f"\n{index}. {med.get('name') or 'Name unclear'}")
+        lines.append(f"Dose: {med.get('dose') or 'Unclear'}")
+        lines.append(f"Schedule: {med.get('schedule') or 'Unclear'}")
 
-        for index, med in enumerate(medications, start=1):
+        if med.get("instructions"):
+            lines.append(f"Instructions: {med['instructions']}")
 
-            lines.append(f"\n{index}. {med.get('name') or 'Name unclear'}")
-
-            if med.get("dose"):
-                lines.append(f"   Strength: {med['dose']}")
-
-            if med.get("schedule"):
-                lines.append(f"   Schedule: {med['schedule']}")
-
-            if med.get("instructions"):
-                lines.append(f"   Instructions: {med['instructions']}")
-
-            if med.get("needs_review"):
-                lines.append("   Attention: Please verify this entry.")
-
-    # Lab results
-    lab_results = data.get("lab_results", [])
-
-    if lab_results:
-        lines.append("\nLAB RESULTS")
-        lines.append("-" * 25)
-
-        for index, lab in enumerate(lab_results, start=1):
-
+        if med.get("reminder_times"):
             lines.append(
-                f"\n{index}. {lab.get('test_name') or 'Test name unclear'}"
+                "Reminder times: "
+                + ", ".join(med["reminder_times"])
             )
+        else:
+            lines.append("Reminder times: Not clearly available")
 
-            if lab.get("value") is not None:
-                value = lab["value"]
-                unit = lab.get("unit") or ""
-                lines.append(f"   Result: {value} {unit}".strip())
+    for lab in data.get("lab_results", []):
 
-            if lab.get("reference_range"):
-                lines.append(f"   Reference Range: {lab['reference_range']}")
+        lines.append(
+            f"\n{lab.get('test_name') or 'Unknown test'}: "
+            f"{lab.get('value') or 'Unclear'} "
+            f"{lab.get('unit') or ''}"
+        )
 
-            if lab.get("report_date"):
-                lines.append(f"   Report Date: {lab['report_date']}")
+        if lab.get("reference_range"):
+            lines.append(f"Reference range: {lab['reference_range']}")
 
-            if lab.get("needs_review"):
-                lines.append("   Attention: Please verify this result.")
-
-    # Other instructions
     instructions = data.get("other_instructions", [])
 
     if instructions:
+
         lines.append("\nOTHER INSTRUCTIONS")
-        lines.append("-" * 25)
 
         for instruction in instructions:
             lines.append(f"- {instruction}")
 
-    # Uncertain fields
-    uncertain = data.get("uncertain_fields", [])
-
-    if uncertain:
-        lines.append("\nFIELDS NEEDING VERIFICATION")
-
-        for field in uncertain:
-            lines.append(f"- {field}")
-
-    # Review status
-    lines.append("\nEXTRACTION STATUS")
-    lines.append("-" * 25)
-
-    if data.get("needs_review", False):
-        lines.append("Verification required.")
-    else:
-        lines.append("No fields were flagged for review by the extraction check.")
+    if data.get("needs_review"):
+        lines.append("\nPlease verify unclear information with the original document.")
 
     lines.append(
-        "\nIMPORTANT: Please compare all extracted information "
-        "with the original document. Do not use this extraction "
-        "alone to make medical decisions."
+        "\nIMPORTANT: Verify all extracted information "
+        "against the original document."
     )
 
     return "\n".join(lines)
 
 
-# Start command
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-
-    await update.message.reply_text(
-        "Welcome to HealthMemory!\n\n"
-        "You can send me a prescription or lab report photo.\n"
-        "I will extract the visible information for you.\n\n"
-        "You can also ask questions about the document "
-        "after sending it."
-    )
-
-
-# Handle prescription / lab report photos
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
-        "Your document is being processed. Please wait..."
+        "Processing your document. Please wait..."
     )
 
     try:
 
-        # Get highest resolution photo
         photo = update.message.photo[-1]
 
-        # Download photo from Telegram
         telegram_file = await context.bot.get_file(photo.file_id)
+
         image_bytes = await telegram_file.download_as_bytearray()
 
-        # Send image to FastAPI backend
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with httpx.AsyncClient(timeout=120) as client:
 
             response = await client.post(
                 f"{BACKEND_URL}/extract",
@@ -171,78 +125,72 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 }
             )
 
-        response.raise_for_status()
+            response.raise_for_status()
 
         result = response.json()
 
-        # Save extracted information temporarily
         context.user_data["health_history"] = json.dumps(
             result,
             ensure_ascii=False,
             indent=2
         )
 
-        # Convert JSON into readable format
         result_text = format_extraction_result(result)
 
-        # Telegram message length limit
-        max_length = 4000
+        await update.message.reply_text(
+            result_text[:4000]
+        )
 
-        if len(result_text) > max_length:
-            result_text = (
-                result_text[:max_length - 50]
-                + "\n\n...Response shortened. Please check the original document."
+        # Register medicine reminders
+        if result.get("document_type") == "prescription":
+
+            medications = result.get("medications", [])
+
+            async with httpx.AsyncClient(timeout=30) as client:
+
+                reminder_response = await client.post(
+                    f"{BACKEND_URL}/reminders/register",
+                    json={
+                        "chat_id": str(update.effective_chat.id),
+                        "medications": medications
+                    }
+                )
+
+                reminder_response.raise_for_status()
+
+                reminder_result = reminder_response.json()
+
+            scheduled = reminder_result.get("scheduled", 0)
+            skipped = reminder_result.get("skipped", 0)
+
+            await update.message.reply_text(
+                f"Reminder setup completed!\n\n"
+                f"Scheduled reminders: {scheduled}\n"
+                f"Skipped entries: {skipped}\n\n"
+                "Only clearly written clock times are scheduled. "
+                "Please verify the prescription before relying on reminders."
             )
-
-        # Send formatted result
-        await update.message.reply_text(
-            "Document processed successfully!\n\n" + result_text
-        )
-
-    except httpx.HTTPStatusError as e:
-
-        print("Backend HTTP error:", str(e))
-
-        await update.message.reply_text(
-            f"Backend returned an error: HTTP {e.response.status_code}"
-        )
-
-    except httpx.RequestError as e:
-
-        print("Backend connection error:", str(e))
-
-        await update.message.reply_text(
-            "Could not connect to the backend. "
-            "Please check whether FastAPI is running."
-        )
 
     except Exception as e:
 
         print("Telegram photo error:", str(e))
 
         await update.message.reply_text(
-            "Sorry, I could not process your document. Please try again."
+            "Could not process the document. "
+            "Please check whether the backend is running and try again."
         )
 
 
-# Handle text questions
 async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     question = update.message.text
 
-    health_history = context.user_data.get("health_history")
-
-    if not health_history:
-
-        await update.message.reply_text(
-            "Please send a prescription or lab report photo first."
-        )
-
-        return
+    # Empty history is allowed for general health questions
+    health_history = context.user_data.get("health_history", "")
 
     try:
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=90) as client:
 
             response = await client.post(
                 f"{BACKEND_URL}/chat",
@@ -252,42 +200,114 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 }
             )
 
-        response.raise_for_status()
+            response.raise_for_status()
 
         result = response.json()
 
         answer = result.get(
             "answer",
-            "Sorry, I could not generate an answer."
+            "Sorry, no answer is available."
         )
 
-        await update.message.reply_text(answer)
+        await update.message.reply_text(answer[:4000])
 
-    except httpx.RequestError as e:
+    except Exception as e:
 
-        print("Chat connection error:", str(e))
+        print("Chat error:", str(e))
 
         await update.message.reply_text(
-            "Could not connect to the backend. Please try again."
+            "Health assistant is temporarily unavailable."
+        )
+
+
+async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    try:
+
+        chat_id = str(update.effective_chat.id)
+
+        async with httpx.AsyncClient(timeout=30) as client:
+
+            response = await client.get(
+                f"{BACKEND_URL}/reminders/{chat_id}"
+            )
+
+            response.raise_for_status()
+
+        reminders = response.json().get("reminders", [])
+
+        if not reminders:
+
+            await update.message.reply_text(
+                "You have no active medicine reminders."
+            )
+
+            return
+
+        lines = ["YOUR MEDICINE REMINDERS\n"]
+
+        for reminder in reminders:
+
+            lines.append(
+                f"Medicine: {reminder['medicine_name']}\n"
+                f"Dose: {reminder.get('dose') or 'Not available'}\n"
+                f"Time: {reminder['reminder_time']}\n"
+            )
+
+        await update.message.reply_text("\n".join(lines)[:4000])
+
+    except Exception as e:
+
+        print("Reminder list error:", str(e))
+
+        await update.message.reply_text(
+            "Could not retrieve reminders."
+        )
+
+
+async def cancel_all_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    try:
+
+        chat_id = str(update.effective_chat.id)
+
+        async with httpx.AsyncClient(timeout=30) as client:
+
+            response = await client.delete(
+                f"{BACKEND_URL}/reminders/{chat_id}"
+            )
+
+            response.raise_for_status()
+
+        deleted = response.json().get("deleted", 0)
+
+        await update.message.reply_text(
+            f"Cancelled {deleted} medicine reminders."
         )
 
     except Exception as e:
 
-        print("Telegram chat error:", str(e))
+        print("Reminder cancellation error:", str(e))
 
         await update.message.reply_text(
-            "Sorry, the assistant is temporarily unavailable."
+            "Could not cancel reminders."
         )
 
 
-# Main function
 def main():
 
     application = Application.builder().token(BOT_TOKEN).build()
 
-    # Register bot commands and message handlers
     application.add_handler(
         CommandHandler("start", start)
+    )
+
+    application.add_handler(
+        CommandHandler("reminders", show_reminders)
+    )
+
+    application.add_handler(
+        CommandHandler("cancelreminders", cancel_all_reminders)
     )
 
     application.add_handler(

@@ -1,8 +1,4 @@
 
-import re
-
-
-# Emergency-related phrases in English and Hindi
 EMERGENCY_KEYWORDS = [
     "chest pain",
     "chest pressure",
@@ -19,8 +15,6 @@ EMERGENCY_KEYWORDS = [
     "seizure",
     "not responding",
     "loss of consciousness",
-
-    # Hindi / Hinglish phrases
     "seene mein dard",
     "chhati mein dard",
     "saans lene mein dikkat",
@@ -33,7 +27,6 @@ EMERGENCY_KEYWORDS = [
 ]
 
 
-# Emergency response message
 EMERGENCY_MESSAGE = (
     "This may be a medical emergency. "
     "Please seek emergency medical help immediately. "
@@ -42,28 +35,24 @@ EMERGENCY_MESSAGE = (
 )
 
 
-# General medical safety message
 SAFETY_MESSAGE = (
-    "I can help explain your recorded health information, "
-    "but I cannot diagnose diseases, prescribe medicines, "
-    "or recommend changing medication doses. "
+    "I can provide general health information, "
+    "but I cannot diagnose diseases or prescribe medicines. "
     "Please consult a qualified doctor for medical decisions."
 )
 
 
 def check_emergency(message: str) -> bool:
 
-    if not message or not message.strip():
+    if not message:
         return False
 
     text = message.lower()
 
-    for keyword in EMERGENCY_KEYWORDS:
-
-        if keyword in text:
-            return True
-
-    return False
+    return any(
+        keyword in text
+        for keyword in EMERGENCY_KEYWORDS
+    )
 
 
 def apply_safety_rules(message: str) -> str:

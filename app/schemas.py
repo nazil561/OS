@@ -8,6 +8,10 @@ class Medication(BaseModel):
     dose: Optional[str] = None
     schedule: Optional[str] = None
     instructions: Optional[str] = None
+
+    # Exact clock times only, format HH:MM
+    reminder_times: list[str] = Field(default_factory=list)
+
     needs_review: bool = False
 
 
@@ -21,7 +25,12 @@ class LabResult(BaseModel):
 
 
 class HealthDocument(BaseModel):
-    document_type: Literal["prescription", "lab_report", "unknown"]
+    document_type: Literal[
+        "prescription",
+        "lab_report",
+        "unknown"
+    ]
+
     medications: list[Medication] = Field(default_factory=list)
     lab_results: list[LabResult] = Field(default_factory=list)
     other_instructions: list[str] = Field(default_factory=list)
