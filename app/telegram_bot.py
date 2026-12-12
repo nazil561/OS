@@ -1,10 +1,14 @@
 
 import os
 import json
+import re
+import html
+import asyncio
 import httpx
 
 from dotenv import load_dotenv
 from telegram import Update
+from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -12,6 +16,8 @@ from telegram.ext import (
     ContextTypes,
     filters
 )
+
+from app.groq_client import transcribe_audio
 
 load_dotenv()
 
@@ -23,21 +29,40 @@ BACKEND_URL = os.getenv(
 ).rstrip("/")
 
 
+def format_answer(text: str) -> str:
+    """Convert Markdown bold into safe Telegram HTML."""
+
+    safe_text = html.escape(text)
+
+    safe_text = re.sub(
+        r"\*\*(.+?)\*\*",
+        r"<b>\1</b>",
+        safe_text,
+        flags=re.DOTALL
+    )
+
+    return safe_text
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
-    if update.message:
-        await update.message.reply_text(
-            "Welcome to HealthMemory!\n\n"
-            "You can:\n"
-            "1. Send prescription or lab report photos.\n"
-            "2. Receive medicine reminders.\n"
-            "3. Ask general health questions.\n"
-            "4. Ask questions about uploaded health records.\n\n"
-            "Commands:\n"
-            "/reminders - View reminders\n"
-            "/cancelreminders - Cancel all reminders\n\n"
-            "Send your health question whenever you want."
-        )
+    if not update.message:
+        return
+
+    await update.message.reply_text(
+        "Welcome to HealthMemory!\n\n"
+        "You can:\n"
+        "1. Send prescription or lab report photos.\n"
+        "2. View your registered medicine reminders.\n"
+        "3. Ask general health questions by text.\n"
+        "4. Ask questions about uploaded health records.\n"
+        "5. Send voice notes to ask health questions.\n\n"
+        "Commands:\n"
+        "/start - Start the bot\n"
+        "/reminders - View active reminders\n"
+        "/cancelreminders - Cancel all reminders\n\n"
+        "Send your health question whenever you want."
+    )
 
 
 def format_extraction_result(data):
@@ -57,13 +82,12 @@ def format_extraction_result(data):
         if med.get("instructions"):
             lines.append(f"Instructions: {med['instructions']}")
 
-        if med.get("reminder_times"):
-            lines.append(
-                "Reminder times: "
-                + ", ".join(med["reminder_times"])
-            )
+        times = med.get("reminder_times") or []
+
+        if times:
+            lines.append("Reminder times: " + ", ".join(times))
         else:
-            lines.append("Reminder times: Not clearly available")
+            lines.append("Reminder times: Not specified")
 
     for lab in data.get("lab_results", []):
 
@@ -90,8 +114,7 @@ def format_extraction_result(data):
         )
 
     lines.append(
-        "\nIMPORTANT: Verify all extracted information "
-        "against the original document."
+        "\nIMPORTANT: Verify extracted information against the original document."
     )
 
     return "\n".join(lines)
@@ -109,7 +132,9 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
 
         photo = update.message.photo[-1]
+
         telegram_file = await context.bot.get_file(photo.file_id)
+
         image_bytes = await telegram_file.download_as_bytearray()
 
         async with httpx.AsyncClient(timeout=120) as client:
@@ -139,56 +164,79 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             format_extraction_result(result)[:4000]
         )
 
-        if result.get("document_type") == "prescription":
+        if result.get("document_type") != "prescription":
+            return
 
-            medications = result.get("medications", [])
+        medications = result.get("medications", [])
 
-            async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30) as client:
 
-                reminder_response = await client.post(
-                    f"{BACKEND_URL}/reminders/register",
-                    json={
-                        "chat_id": str(update.effective_chat.id),
-                        "medications": medications
-                    }
-                )
-
-                reminder_response.raise_for_status()
-
-                reminder_result = reminder_response.json()
-
-            scheduled = reminder_result.get("scheduled", 0)
-            skipped = reminder_result.get("skipped", 0)
-
-            await update.message.reply_text(
-                f"Reminder setup completed!\n\n"
-                f"Scheduled reminders: {scheduled}\n"
-                f"Skipped entries: {skipped}\n\n"
-                "Please verify the prescription and reminder times "
-                "with a qualified healthcare professional."
+            reminder_response = await client.post(
+                f"{BACKEND_URL}/reminders/register",
+                json={
+                    "chat_id": str(update.effective_chat.id),
+                    "medications": medications
+                }
             )
+
+            reminder_response.raise_for_status()
+
+        reminder_result = reminder_response.json()
+
+        scheduled = reminder_result.get("scheduled", 0)
+        skipped = reminder_result.get("skipped", 0)
+
+        if scheduled > 0:
+
+            message = (
+                "Reminder registration completed!\n\n"
+                f"Registered reminders: {scheduled}\n"
+                f"Skipped entries: {skipped}\n\n"
+                "Use /reminders to view them.\n"
+                "Please verify all timings against the prescription "
+                "and your healthcare professional's instructions."
+            )
+
+        else:
+
+            message = (
+                "No medicine reminders were registered.\n\n"
+                f"Skipped entries: {skipped}\n\n"
+                "The document does not contain verified exact clock times.\n"
+                "Please confirm the timings with a doctor or pharmacist "
+                "before setting reminders."
+            )
+
+        await update.message.reply_text(message)
+
+    except httpx.HTTPStatusError as e:
+
+        print("Photo API error:", e.response.status_code, e.response.text)
+
+        await update.message.reply_text(
+            "The document service returned an error. Please try again later."
+        )
 
     except Exception as e:
 
         print("Telegram photo error:", repr(e))
 
         await update.message.reply_text(
-            "Could not process the document. "
-            "Please try again later."
+            "Could not process the document. Please try again later."
         )
 
 
-async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def ask_health_question(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    question: str,
+    is_voice: bool = False
+):
 
-    if not update.message or not update.message.text:
+    if not update.message:
         return
 
-    question = update.message.text
-
-    health_history = context.user_data.get(
-        "health_history",
-        ""
-    )
+    health_history = context.user_data.get("health_history", "")
 
     try:
 
@@ -211,7 +259,20 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Sorry, no answer is available."
         )
 
-        await update.message.reply_text(answer[:4000])
+        if is_voice:
+            message = (
+                "I heard:\n"
+                f"{question}\n\n"
+                "HEALTHMEMORY ANSWER:\n"
+                f"{answer}"
+            )
+        else:
+            message = answer
+
+        await update.message.reply_text(
+            format_answer(message[:3500]),
+            parse_mode=ParseMode.HTML
+        )
 
     except Exception as e:
 
@@ -219,6 +280,77 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await update.message.reply_text(
             "Health assistant is temporarily unavailable."
+        )
+
+
+async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    if not update.message or not update.message.text:
+        return
+
+    question = update.message.text.strip()
+
+    if question:
+        await ask_health_question(update, context, question)
+
+
+async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    if not update.message or not update.message.voice:
+        return
+
+    voice = update.message.voice
+
+    if voice.file_size and voice.file_size > 20 * 1024 * 1024:
+
+        await update.message.reply_text(
+            "This voice message is too large. Please send a shorter recording."
+        )
+        return
+
+    if voice.duration and voice.duration > 120:
+
+        await update.message.reply_text(
+            "Please send a voice message shorter than 2 minutes."
+        )
+        return
+
+    await update.message.reply_text(
+        "Listening to your voice message. Please wait..."
+    )
+
+    try:
+
+        telegram_file = await context.bot.get_file(voice.file_id)
+
+        audio_bytes = await telegram_file.download_as_bytearray()
+
+        question = await asyncio.to_thread(
+            transcribe_audio,
+            bytes(audio_bytes),
+            filename="voice.ogg"
+        )
+
+        if not question:
+
+            await update.message.reply_text(
+                "I could not understand the voice message. Please try again."
+            )
+            return
+
+        await ask_health_question(
+            update,
+            context,
+            question,
+            is_voice=True
+        )
+
+    except Exception as e:
+
+        print("Voice processing error:", repr(e))
+
+        await update.message.reply_text(
+            "Could not process your voice message. Please try again."
         )
 
 
@@ -242,9 +374,13 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reminders = response.json().get("reminders", [])
 
         if not reminders:
+
             await update.message.reply_text(
-                "You have no active medicine reminders."
+                "You have no active medicine reminders.\n\n"
+                "Upload a prescription with verified exact timings "
+                "to register reminders."
             )
+
             return
 
         lines = ["YOUR MEDICINE REMINDERS\n"]
@@ -257,7 +393,9 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Time: {reminder['reminder_time']}\n"
             )
 
-        await update.message.reply_text("\n".join(lines)[:4000])
+        await update.message.reply_text(
+            "\n".join(lines)[:4000]
+        )
 
     except Exception as e:
 
@@ -268,10 +406,7 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def cancel_all_reminders(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def cancel_all_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not update.message:
         return
@@ -303,10 +438,7 @@ async def cancel_all_reminders(
         )
 
 
-async def error_handler(
-    update: object,
-    context: ContextTypes.DEFAULT_TYPE
-):
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
 
     print("TELEGRAM HANDLER ERROR:", repr(context.error))
 
@@ -318,7 +450,9 @@ def build_application():
 
     application = Application.builder().token(BOT_TOKEN).build()
 
-    application.add_handler(CommandHandler("start", start))
+    application.add_handler(
+        CommandHandler("start", start)
+    )
 
     application.add_handler(
         CommandHandler("reminders", show_reminders)
@@ -330,6 +464,10 @@ def build_application():
 
     application.add_handler(
         MessageHandler(filters.PHOTO, handle_photo)
+    )
+
+    application.add_handler(
+        MessageHandler(filters.VOICE, handle_voice)
     )
 
     application.add_handler(
