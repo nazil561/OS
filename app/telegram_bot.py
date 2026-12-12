@@ -22,9 +22,6 @@ BACKEND_URL = os.getenv(
     "http://127.0.0.1:8000"
 )
 
-if not BOT_TOKEN:
-    raise ValueError("TELEGRAM_BOT_TOKEN not found in .env")
-
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
@@ -33,8 +30,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "You can:\n"
         "1. Send prescription or lab report photos.\n"
         "2. Receive medicine reminders.\n"
-        "3. Ask general health questions without a prescription.\n"
-        "4. Ask questions about your uploaded health records.\n\n"
+        "3. Ask general health questions.\n"
+        "4. Ask questions about uploaded health records.\n\n"
         "Commands:\n"
         "/reminders - View reminders\n"
         "/cancelreminders - Cancel all reminders\n\n"
@@ -81,14 +78,14 @@ def format_extraction_result(data):
     instructions = data.get("other_instructions", [])
 
     if instructions:
-
         lines.append("\nOTHER INSTRUCTIONS")
-
         for instruction in instructions:
             lines.append(f"- {instruction}")
 
     if data.get("needs_review"):
-        lines.append("\nPlease verify unclear information with the original document.")
+        lines.append(
+            "\nPlease verify unclear information with the original document."
+        )
 
     lines.append(
         "\nIMPORTANT: Verify all extracted information "
@@ -107,9 +104,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
 
         photo = update.message.photo[-1]
-
         telegram_file = await context.bot.get_file(photo.file_id)
-
         image_bytes = await telegram_file.download_as_bytearray()
 
         async with httpx.AsyncClient(timeout=120) as client:
@@ -124,7 +119,6 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                 }
             )
-
             response.raise_for_status()
 
         result = response.json()
@@ -135,13 +129,10 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             indent=2
         )
 
-        result_text = format_extraction_result(result)
-
         await update.message.reply_text(
-            result_text[:4000]
+            format_extraction_result(result)[:4000]
         )
 
-        # Register medicine reminders
         if result.get("document_type") == "prescription":
 
             medications = result.get("medications", [])
@@ -155,7 +146,6 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "medications": medications
                     }
                 )
-
                 reminder_response.raise_for_status()
 
                 reminder_result = reminder_response.json()
@@ -167,8 +157,8 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Reminder setup completed!\n\n"
                 f"Scheduled reminders: {scheduled}\n"
                 f"Skipped entries: {skipped}\n\n"
-                "Only clearly written clock times are scheduled. "
-                "Please verify the prescription before relying on reminders."
+                "Please verify the prescription and reminder times "
+                "with a qualified healthcare professional."
             )
 
     except Exception as e:
@@ -177,15 +167,13 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await update.message.reply_text(
             "Could not process the document. "
-            "Please check whether the backend is running and try again."
+            "Please try again later."
         )
 
 
 async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     question = update.message.text
-
-    # Empty history is allowed for general health questions
     health_history = context.user_data.get("health_history", "")
 
     try:
@@ -199,7 +187,6 @@ async def handle_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "health_history": health_history
                 }
             )
-
             response.raise_for_status()
 
         result = response.json()
@@ -231,17 +218,14 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response = await client.get(
                 f"{BACKEND_URL}/reminders/{chat_id}"
             )
-
             response.raise_for_status()
 
         reminders = response.json().get("reminders", [])
 
         if not reminders:
-
             await update.message.reply_text(
                 "You have no active medicine reminders."
             )
-
             return
 
         lines = ["YOUR MEDICINE REMINDERS\n"]
@@ -265,7 +249,10 @@ async def show_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
 
-async def cancel_all_reminders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def cancel_all_reminders(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
 
     try:
 
@@ -276,7 +263,6 @@ async def cancel_all_reminders(update: Update, context: ContextTypes.DEFAULT_TYP
             response = await client.delete(
                 f"{BACKEND_URL}/reminders/{chat_id}"
             )
-
             response.raise_for_status()
 
         deleted = response.json().get("deleted", 0)
@@ -294,26 +280,21 @@ async def cancel_all_reminders(update: Update, context: ContextTypes.DEFAULT_TYP
         )
 
 
-def main():
+def build_application():
+
+    if not BOT_TOKEN:
+        raise ValueError("TELEGRAM_BOT_TOKEN not found")
 
     application = Application.builder().token(BOT_TOKEN).build()
 
-    application.add_handler(
-        CommandHandler("start", start)
-    )
-
-    application.add_handler(
-        CommandHandler("reminders", show_reminders)
-    )
-
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("reminders", show_reminders))
     application.add_handler(
         CommandHandler("cancelreminders", cancel_all_reminders)
     )
-
     application.add_handler(
         MessageHandler(filters.PHOTO, handle_photo)
     )
-
     application.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
@@ -321,10 +302,4 @@ def main():
         )
     )
 
-    print("HealthMemory Telegram Bot is running...")
-
-    application.run_polling()
-
-
-if __name__ == "__main__":
-    main()
+    return application
