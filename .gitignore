@@ -6,3 +6,4 @@ _patch_body.py
 Thumbs.db
 .next/
 _ref/
+.vercel/
