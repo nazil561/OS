@@ -81,11 +81,11 @@ function showOnboarding() {
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
             <label style="display:flex;flex-direction:column;gap:5px;">
               <span style="font-size:11px;color:#8C9CAE;">Name</span>
-              <input name="name" required placeholder="Ammi" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
+              <input name="name" required minlength="2" maxlength="60" placeholder="Ammi" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
             </label>
             <label style="display:flex;flex-direction:column;gap:5px;">
               <span style="font-size:11px;color:#8C9CAE;">Age</span>
-              <input name="age" type="number" required placeholder="58" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
+              <input name="age" type="number" required min="0" max="120" step="1" inputmode="numeric" placeholder="58" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
             </label>
             <label style="display:flex;flex-direction:column;gap:5px;">
               <span style="font-size:11px;color:#8C9CAE;">Relation</span>
@@ -95,7 +95,7 @@ function showOnboarding() {
             </label>
             <label style="display:flex;flex-direction:column;gap:5px;">
               <span style="font-size:11px;color:#8C9CAE;">Phone</span>
-              <input name="phone" required placeholder="+91 98765 43210" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
+              <input name="phone" type="tel" required pattern="\+?[0-9][0-9 ()\-]{6,19}" maxlength="20" placeholder="+91 98765 43210" style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,245,212,0.2);color:#E8F0F6;padding:10px 12px;border-radius:6px;font-size:13px;outline:none;">
             </label>
           </div>
         </section>
@@ -154,6 +154,41 @@ function showOnboarding() {
   overlay.querySelector('#ob-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+
+    const name = String(fd.get('name') || '').trim();
+    const ageRaw = String(fd.get('age') || '').trim();
+    const age = Number(ageRaw);
+    const phone = String(fd.get('phone') || '').trim();
+
+    const checks = [
+      ['name', name.length >= 2 && name.length <= 60, 'Enter a name between 2 and 60 characters.'],
+      ['age', ageRaw !== '' && Number.isInteger(age) && age >= 0 && age <= 120, 'Age must be a whole number between 0 and 120.'],
+      ['phone', /^\+?[0-9][0-9 ()\-]{6,19}$/.test(phone), 'Enter a valid phone number, 7 to 20 digits.']
+    ];
+    const failures = checks.filter(c => !c[1]);
+
+    overlay.querySelectorAll('[data-ob-err]').forEach(n => n.remove());
+    ['name', 'age', 'phone'].forEach(f => {
+      const el = overlay.querySelector(`[name="${f}"]`);
+      if (el) el.style.borderColor = 'rgba(0,245,212,0.2)';
+    });
+
+    if (failures.length) {
+      failures.forEach(([field, , msg]) => {
+        const el = overlay.querySelector(`[name="${field}"]`);
+        if (!el) return;
+        el.style.borderColor = 'rgba(255,42,95,0.75)';
+        const note = document.createElement('p');
+        note.dataset.obErr = '1';
+        note.style.cssText = 'margin:6px 0 0;font-family:"IBM Plex Mono",monospace;font-size:10.5px;font-weight:600;color:#FF2A5F;letter-spacing:0.03em;';
+        note.textContent = msg;
+        el.parentElement.appendChild(note);
+      });
+      const first = overlay.querySelector(`[name="${failures[0][0]}"]`);
+      if (first) first.focus();
+      return;
+    }
+
     const conditions = fd.getAll('conditions');
     const meds = [];
     overlay.querySelectorAll('.ob-med-row').forEach(row => {
@@ -169,10 +204,10 @@ function showOnboarding() {
     PATIENTS = {
       p1: {
         id: `HM-${idNum}`,
-        name: fd.get('name'),
+        name,
         relation: fd.get('relation'),
-        age: parseInt(fd.get('age')) || 0,
-        phone: fd.get('phone'),
+        age,
+        phone,
         status: 'STABLE',
         tags: conditions.length ? conditions : ['General care'],
         meds,
@@ -183,7 +218,7 @@ function showOnboarding() {
           {name:'BP Systolic',unit:'mmHg',val:120,delta:0,good:true,spark:[120,120,120,120,120,120,120]}
         ],
         records: [{type:'SETUP',title:'Patient profile created',date:new Date().toLocaleDateString('en-US',{month:'short',day:'numeric'}),meta:'Onboarding'}],
-        tg: [{user:'Bot',text:`Profile created for <code>${fd.get('name')}</code>. Reminders go to ${fd.get('phone')}.`,time:new Date().toTimeString().slice(0,5)}]
+        tg: [{user:'Bot',text:`Profile created for <code>${name}</code>. Reminders go to ${phone}.`,time:new Date().toTimeString().slice(0,5)}]
       }
     };
     state.patientId = 'p1';
