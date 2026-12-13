@@ -1,0 +1,8 @@
+﻿node_modules/
+_archive/
+_patch_body.py
+*.log
+.DS_Store
+Thumbs.db
+.next/
+_ref/
